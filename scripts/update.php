@@ -481,7 +481,8 @@ function locadev_update_main(array $argv): int {
     // runtime in bin/ as well as the thin layer. Binaries are skipped once they already came from
     // this tag (recorded in data/bin.json): they are 148 MB on Windows.
     $with_bin = !in_array('--no-bin', $argv, true);
-    $bin_due = $with_bin && (locadev_bin_marker($root)['tag'] ?? '') !== $target;
+    $bin_tag = locadev_version_clean((string) (locadev_bin_marker($root)['tag'] ?? ''));
+    $bin_due = $with_bin && ($bin_tag === '' || $bin_tag !== locadev_version_clean($target));
     $ini_fix = $with_bin && locadev_ini_needs_fix($root);
 
     // An explicit --tag still forces the copy: that is the documented escape hatch for pinning a

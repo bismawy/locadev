@@ -410,15 +410,17 @@ goto :eof
 call :web_up
 if not errorlevel 1 goto :eof
 call :ensure_php_ini
+if not exist "%LOCADEV_DIR%\data" mkdir "%LOCADEV_DIR%\data" >nul 2>&1
 echo %C_YELLOW%[Locadev] Starting FrankenPHP...%C_RESET%
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$env:PHPRC='%LOCADEV_DIR%\bin'; Start-Process -FilePath '%LOCADEV_DIR%\bin\frankenphp.exe' -ArgumentList 'run --config Caddyfile' -WorkingDirectory '%LOCADEV_DIR%' -WindowStyle Hidden"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$env:PHPRC='%LOCADEV_DIR%\bin'; Start-Process -FilePath '%LOCADEV_DIR%\bin\frankenphp.exe' -ArgumentList 'run --config Caddyfile' -WorkingDirectory '%LOCADEV_DIR%' -RedirectStandardError '%LOCADEV_DIR%\data\frankenphp.log' -WindowStyle Hidden"
 set WEB_TRIES=0
 :wait_web
 call :web_up
 if not errorlevel 1 goto :eof
 set /a WEB_TRIES+=1
 if %WEB_TRIES% GTR 30 (
-    echo %C_RED%[Locadev] ERROR: FrankenPHP did not start within 30 seconds. Check the Caddyfile.%C_RESET%
+    echo %C_RED%[Locadev] ERROR: FrankenPHP did not start within 30 seconds. Check Caddyfile and data\frankenphp.log%C_RESET%
+    if exist "%LOCADEV_DIR%\data\frankenphp.log" powershell -NoProfile -Command "Get-Content '%LOCADEV_DIR%\data\frankenphp.log' -Tail 10" 2>nul
     goto :eof
 )
 ping -n 2 127.0.0.1 >nul 2>&1

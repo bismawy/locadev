@@ -22,6 +22,12 @@ carries both. Entries are grouped by what a user notices, not by commit.
 - Dashboard update polling detects terminal binary-sync and spawn errors without waiting 150 seconds, and `ensure_adminneo()` now passes its HTTP stream context to `copy()`.
 - PHP Configuration keeps dirty state on HTTP 422 errors, accepts unchanged custom `php.ini` values, and appends modified directives that were commented out or missing.
 - Both CLIs now match flexible spacing around `extension_dir=`, System Info passes `$sitesDir` to `load_sites_json()`, and Windows server restarts reuse a single `%TEMP%\locadev-restart.cmd`.
+- Dashboard update polling skips live GitHub release checks while an update is running or right after it finishes, and clicking **Check for updates** no longer issues a duplicate GitHub request.
+- `install.ps1` and `install.sh` now write `data/bin.json` after installing so the first `locadev update` does not re-download the binaries that were just installed.
+- `install.ps1` extracts archives with `tar.exe` (falling back to `Expand-Archive`), cleans up its temp directory in a `try/finally` block, normalizes User PATH entries, and adds `bin` to the active PowerShell session PATH immediately.
+- `install.sh` stops `$INSTALL_DIR/bin/locadev` before falling back to a global `locadev` on `PATH`.
+- `scripts/make-bundles.sh` excludes MariaDB C headers, static `.lib` files, backup/recovery utilities, and duplicate `mysql*.exe` binaries from `locadev-bin-win-x64.zip` while keeping runtime binaries, DLLs, plugins, and `share/`.
+- `bin/locadev` and `bin/locadev.cmd` now write FrankenPHP startup output to `data/frankenphp.log` and print the last 10 lines if startup times out.
 
 ## v1.4.12 — 2026-10-22
 

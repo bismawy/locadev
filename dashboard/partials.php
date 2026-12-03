@@ -138,9 +138,9 @@ function partial_update_poller(bool $active): string {
 }
 
 /** Panel + poller. $oobPanel = false when the reply is already targeted at #update-panel. */
-function partial_update_response(bool $oobPanel): string {
+function partial_update_response(bool $oobPanel, ?array $status = null): string {
     [$text, $done] = update_log_state();
-    $panel = partial_update();
+    $panel = partial_update($status);
     return ($oobPanel ? '<div id="update-panel" hx-swap-oob="innerHTML">' . $panel . '</div>' : $panel)
         . partial_update_poller(!$done);
 }
@@ -185,26 +185,38 @@ function update_status_text(): array {
 }
 
 /** Version check + Update button + log of the last run. */
-function partial_update(): string {
-    $status = update_status_text();
-    // The toast already reports the outcome. Keep a line in the panel only when there is
-    // something to act on (or an error worth keeping on screen), so the same sentence is not
-    // said twice in two places.
-    $note = ($status['available'] || $status['error']) ? $status['note'] : '';
+function partial_update(?array $status = null): string {
+    [$text, $done] = update_log_state();
+    $note = '';
     $button = '';
 
-    if ($status['available']) {
-        $button = '<button type="button" class="btn btn-primary btn-sm"'
-            . ' hx-post="api.php?action=update_run" hx-target="#update-panel" hx-swap="innerHTML" hx-disable="this"'
-            . spin_attrs() . ' title="Update scripts, dashboard and CLI in place">'
-            . ico('refresh', 14) . '<span>Update now</span></button>';
-    }
-
-    [$text, $done] = update_log_state();
-    if ($text !== '' && $done && str_contains($text, '[update] Done')) {
-        $button .= '<button type="button" class="btn btn-secondary btn-sm"'
+    // Skip live GitHub HEAD checks while an update is running (polled every 1s) or just completed,
+    // avoiding 60+ redundant network requests per update and keeping the log poller instant.
+    if ($text !== '' && !$done) {
+        $note = 'Updating Locadev...';
+    } elseif ($text !== '' && $done && str_contains($text, '[update] Done') && $status === null) {
+        $note = 'Update finished. Restart the server to serve the new files.';
+        $button = '<button type="button" class="btn btn-secondary btn-sm"'
             . ' hx-post="api.php?action=restart_server" hx-swap="none" hx-disable="this"' . spin_attrs()
             . ' title="Serve the updated files">' . ico('refresh', 14) . '<span>Restart server</span></button>';
+    } else {
+        $status ??= update_status_text();
+        // The toast already reports the outcome. Keep a line in the panel only when there is
+        // something to act on (or an error worth keeping on screen), so the same sentence is not
+        // said twice in two places.
+        $note = ($status['available'] || $status['error']) ? $status['note'] : '';
+
+        if ($status['available']) {
+            $button = '<button type="button" class="btn btn-primary btn-sm"'
+                . ' hx-post="api.php?action=update_run" hx-target="#update-panel" hx-swap="innerHTML" hx-disable="this"'
+                . spin_attrs() . ' title="Update scripts, dashboard and CLI in place">'
+                . ico('refresh', 14) . '<span>Update now</span></button>';
+        }
+        if ($text !== '' && $done && str_contains($text, '[update] Done')) {
+            $button .= '<button type="button" class="btn btn-secondary btn-sm"'
+                . ' hx-post="api.php?action=restart_server" hx-swap="none" hx-disable="this"' . spin_attrs()
+                . ' title="Serve the updated files">' . ico('refresh', 14) . '<span>Restart server</span></button>';
+        }
     }
 
     if ($note === '' && $button === '' && $text === '') {
