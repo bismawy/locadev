@@ -3,7 +3,7 @@
 Locadev ships as a thin repo plus a per-platform binary bundle, so a release is the tag that
 carries both. Entries are grouped by what a user notices, not by commit.
 
-## [Unreleased]
+## v1.4.13 — 2026-12-03
 
 ### Site deletion, editing, and validation safety
 
