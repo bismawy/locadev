@@ -94,11 +94,10 @@ function delete_directory_recursive($dir) {
     }
     $real = realpath($dir);
     global $baseDir;
-    // Safety check: only delete directories safely inside sites/.
+    // Safety check: only delete directories strictly inside sites/, never sites/ itself.
     // Resolve sites/ itself first - it may be a symlink (dual-boot shared sites).
     $sitesBase = realpath($baseDir . DIRECTORY_SEPARATOR . 'sites');
-    if (!$real || !$sitesBase ||
-        ($real !== $sitesBase && !str_starts_with($real, $sitesBase . DIRECTORY_SEPARATOR))) {
+    if (!$real || !$sitesBase || !str_starts_with($real, $sitesBase . DIRECTORY_SEPARATOR)) {
         return;
     }
 
@@ -107,6 +106,8 @@ function delete_directory_recursive($dir) {
     } else {
         exec('rm -rf ' . escapeshellarg($real));
     }
+    // External rm/rd bypasses PHP's unlink/rmdir hooks, leaving is_dir() stale on PHP 8.1.
+    clearstatcache(true);
 }
 
 // Always extract site files straight from the trusted .zip archive (downloaded over
@@ -288,13 +289,31 @@ function deploy_laravel_project($absRoot, $composerDir, $dbName, $appUrl = '') {
         return ['success' => false, 'error' => 'PHP CLI binary not found'];
     }
 
-    // Download composer.phar once into the shared cache
+    // Download composer.phar once into the shared cache (atomic + size check so a failed
+    // download never leaves a 0-byte file that permanently poisons future installs).
     $composer = $composerDir . DIRECTORY_SEPARATOR . 'composer.phar';
-    if (!file_exists($composer)) {
-        @mkdir($composerDir, 0777, true);
-        @file_put_contents($composer, fopen('https://getcomposer.org/download/latest-stable/composer.phar', 'r'));
+    if (is_file($composer) && filesize($composer) < 100000) {
+        @unlink($composer);
     }
-    if (!file_exists($composer)) {
+    if (!is_file($composer)) {
+        @mkdir($composerDir, 0777, true);
+        $part = $composer . '.part';
+        $in = @fopen('https://getcomposer.org/download/latest-stable/composer.phar', 'rb');
+        $out = $in ? @fopen($part, 'wb') : false;
+        $bytes = ($in && $out) ? stream_copy_to_stream($in, $out) : false;
+        if ($in) {
+            fclose($in);
+        }
+        if ($out) {
+            fclose($out);
+        }
+        if ($bytes !== false && $bytes >= 100000) {
+            @rename($part, $composer);
+        } else {
+            @unlink($part);
+        }
+    }
+    if (!is_file($composer)) {
         return ['success' => false, 'error' => 'Failed to download composer.phar (check internet connection)'];
     }
 
@@ -400,17 +419,20 @@ function save_sites_json($sitesJson, $sites) {
 }
 
 function generate_caddy_block($site) {
-    $domainStr = implode(', ', array_filter(array_map('trim', explode(',', $site['domain']))));
-    // Normalize path for the Caddyfile
-    $root = str_replace('\\', '/', rtrim($site['root'], '/\\'));
+    $cleanDomain = static fn(string $v): string => trim(str_replace(["\r", "\n", '{', '}', '#', '"'], '', $v));
+    $cleanRoot = static fn(string $v): string => trim(str_replace(["\r", "\n", '{', '}', '"'], '', $v));
+    $domainStr = implode(', ', array_filter(array_map($cleanDomain, explode(',', (string) ($site['domain'] ?? '')))));
+    // Normalize path for the Caddyfile; quote if it contains spaces or '#' so Caddy parses it as one token.
+    $root = str_replace('\\', '/', rtrim($cleanRoot((string) ($site['root'] ?? '')), '/\\'));
     // Laravel serves from the public/ subdirectory
     if (($site['preset'] ?? '') === 'laravel') {
         $root .= '/public';
     }
+    $rootToken = strpbrk($root, " \t#") !== false ? '"' . $root . '"' : $root;
 
     $content = "{$domainStr} {\n";
     $content .= "\ttls internal\n";
-    $content .= "\troot * {$root}\n";
+    $content .= "\troot * {$rootToken}\n";
     $content .= "\tencode zstd gzip\n";
     if (!empty($site['php'])) {
         $content .= "\tphp_server\n";
@@ -603,7 +625,7 @@ function ensure_adminneo(): array {
 
     set_time_limit(0);
     $ctx = stream_context_create(['http' => ['timeout' => 300, 'user_agent' => 'locadev']]);
-    if (!@copy($url, $tmp) || filesize($tmp) < 100000) { // <100 KB = an error page, not the program
+    if (!@copy($url, $tmp, $ctx) || filesize($tmp) < 100000) { // <100 KB = an error page, not the program
         @unlink($tmp);
         return ['success' => false, 'error' => 'Download failed (no network, or the Locadev release has no ' . ADMINNEO_ASSET . ')'];
     }
@@ -1010,6 +1032,15 @@ switch ($action) {
             @flush();
         };
 
+        $failSite = function (string $msg) use ($isStream, $sendEvent): never {
+            if ($isStream) {
+                $sendEvent('error', 100, 'Error', '', false, $msg);
+            } else {
+                echo json_encode(['success' => false, 'error' => $msg]);
+            }
+            exit;
+        };
+
         $id = preg_replace('#[^a-z0-9_-]#i', '', $input['id'] ?? '');
         $name = trim($input['name'] ?? '');
         $domain = trim($input['domain'] ?? '');
@@ -1022,17 +1053,15 @@ switch ($action) {
         $createDb = !empty($input['create_db']);
 
         if (empty($name)) {
-            if ($isStream) {
-                $sendEvent('error', 100, 'Error', '', false, 'Website name is required');
-            } else {
-                echo json_encode(['success' => false, 'error' => 'Website name is required']);
-            }
-            exit;
+            $failSite('Website name is required');
         }
 
         if (empty($id)) {
             $id = strtolower(preg_replace('#[^a-z0-9_-]#i', '-', $name));
             $id = trim($id, '-');
+        }
+        if ($id === '') {
+            $failSite('Website name must contain at least one letter or number');
         }
 
         if (empty($domain)) {
@@ -1043,6 +1072,10 @@ switch ($action) {
             $root = './sites/' . $id;
         }
 
+        if (preg_match('/[\r\n{}#"]/', $domain) || preg_match('/[\r\n{}"]/', $root)) {
+            $failSite('Domain and document root cannot contain newlines, quotes, or Caddy control characters');
+        }
+
         $absRoot = $root;
         if (str_starts_with($root, './') || str_starts_with($root, '.\\')) {
             $absRoot = $baseDir . DIRECTORY_SEPARATOR . substr($root, 2);
@@ -1050,6 +1083,28 @@ switch ($action) {
 
         $isEdit = !empty($input['id']);
         $sites = load_sites_json($sitesJson, $sitesDir);
+        $existingSite = null;
+        if ($isEdit) {
+            foreach ($sites as $s) {
+                if (($s['id'] ?? '') === $id) {
+                    $existingSite = $s;
+                    break;
+                }
+            }
+            if ($existingSite === null) {
+                $failSite('Site not found');
+            }
+            $enabled = array_key_exists('enabled', $input) ? !empty($input['enabled']) : !empty($existingSite['enabled']);
+            $preset = (!empty($input['preset']) && $input['preset'] !== 'blank')
+                ? $preset
+                : (string) ($existingSite['preset'] ?? 'blank');
+            // Dashboard edit omits `database`, preserving the stored value; API callers may still pass '' to clear it.
+            $database = array_key_exists('database', $input)
+                ? trim((string) $input['database'])
+                : (string) ($existingSite['database'] ?? '');
+            $createFolder = false;
+            $createDb = false;
+        }
 
         // Auto-increment if domain, id, or directory already exists for a new site
         if (!$isEdit) {
@@ -1076,7 +1131,7 @@ switch ($action) {
             }
         }
 
-        if ($preset === 'classicpress' || $preset === 'wordpress' || $preset === 'laravel') {
+        if (!$isEdit && ($preset === 'classicpress' || $preset === 'wordpress' || $preset === 'laravel')) {
             $createFolder = true;
             $php = true;
             if (empty($database)) {
@@ -1087,121 +1142,122 @@ switch ($action) {
 
         $sendEvent('init', 15, 'Validating configuration', "Domain: {$domain} • Root: {$root}");
 
-        if (!is_dir($absRoot)) {
-            $sendEvent('dir', 30, 'Preparing project directory', $absRoot);
-            @mkdir($absRoot, 0777, true);
-        }
-
-        // Auto create MariaDB database if requested
         $dbError = '';
-        $cleanDb = preg_replace('#[^a-zA-Z0-9_]#', '', $database);
-        if ($createDb && !empty($cleanDb)) {
-            $sendEvent('db', 50, 'Creating MariaDB database', "Database: `{$cleanDb}`");
-            $pdo = get_pdo();
-            if (!$pdo) {
-                $dbError = 'MariaDB offline';
-            } else {
-                try {
-                    $pdo->exec("CREATE DATABASE IF NOT EXISTS `{$cleanDb}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-                } catch (Exception $e) {
-                    $dbError = $e->getMessage();
-                }
-            }
-            if ($dbError !== '') {
-                $sendEvent('db', 50, 'Database was not created', $dbError);
-            }
-        }
-
-        // Handle CMS Presets (ClassicPress / WordPress)
-        if ($preset === 'classicpress') {
-            $sendEvent('extract', 70, 'Copying ClassicPress template', 'Preparing core files (fast mirror)');
-            deploy_cms_template('classicpress', $absRoot, $cmsDir);
-
-            if (!empty($cleanDb)) {
-                $sendEvent('config', 85, 'Configuring wp-config.php', 'Generating salts & MariaDB credentials');
-                generate_wp_config_file($absRoot, $cleanDb);
-            }
-        } elseif ($preset === 'wordpress') {
-            $sendEvent('extract', 70, 'Copying WordPress template', 'Preparing core files (fast mirror)');
-            deploy_cms_template('wordpress', $absRoot, $cmsDir);
-
-            if (!empty($cleanDb)) {
-                $sendEvent('config', 85, 'Configuring wp-config.php', 'Generating salts & MariaDB credentials');
-                generate_wp_config_file($absRoot, $cleanDb);
-            }
-        } elseif ($preset === 'laravel') {
-            $sendEvent('extract', 70, 'Installing Laravel via Composer', 'Downloading skeleton & dependencies (1-2 minutes)');
-            $primaryHost = preg_split('/[\s,]+/', preg_replace('#^https?://#i', '', $domain))[0];
-            $laravelResult = deploy_laravel_project($absRoot, $composerDir, $cleanDb, "https://{$primaryHost}");
-            if (empty($laravelResult['success'])) {
-                $sendEvent('error', 100, 'Laravel installation failed', '', false, $laravelResult['error'] ?? 'Unknown error');
-                if (!$isStream) {
-                    echo json_encode(['success' => false, 'error' => $laravelResult['error'] ?? 'Unknown error']);
-                }
-                exit;
-            }
-            $sendEvent('config', 85, 'Configuring .env', 'MariaDB credentials & APP_KEY ready');
-        } elseif ($createFolder) {
-            $sendEvent('files', 75, 'Creating starter files', 'index.html & index.php');
+        if (!$isEdit) {
+            $createdDir = false;
             if (!is_dir($absRoot)) {
-                @mkdir($absRoot, 0777, true);
-            }
-            $htmlFile = $absRoot . DIRECTORY_SEPARATOR . 'index.html';
-            $phpFile = $absRoot . DIRECTORY_SEPARATOR . 'index.php';
-            $siteFavicon = $absRoot . DIRECTORY_SEPARATOR . 'favicon.ico';
-
-            // Copy default favicon if available
-            $defaultFavicon = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR . 'favicon.ico';
-            if (file_exists($defaultFavicon) && !file_exists($siteFavicon)) {
-                @copy($defaultFavicon, $siteFavicon);
+                $sendEvent('dir', 30, 'Preparing project directory', $absRoot);
+                $createdDir = @mkdir($absRoot, 0777, true);
             }
 
-            if (!file_exists($htmlFile)) {
-                $htmlContent = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n";
-                $htmlContent .= "  <meta charset=\"UTF-8\">\n";
-                $htmlContent .= "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n";
-                $htmlContent .= "  <title>Hello, welcome to Locadev!</title>\n";
-                $htmlContent .= "  <link rel=\"icon\" href=\"/favicon.ico\" type=\"image/x-icon\">\n";
-                $htmlContent .= "  <style>\n";
-                $htmlContent .= "    * { box-sizing: border-box; margin: 0; padding: 0; }\n";
-                $htmlContent .= "    body {\n";
-                $htmlContent .= "      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;\n";
-                $htmlContent .= "      background-color: #09090b;\n";
-                $htmlContent .= "      color: #fafafa;\n";
-                $htmlContent .= "      min-height: 100vh;\n";
-                $htmlContent .= "      display: flex;\n";
-                $htmlContent .= "      align-items: center;\n";
-                $htmlContent .= "      justify-content: center;\n";
-                $htmlContent .= "      -webkit-font-smoothing: antialiased;\n";
-                $htmlContent .= "    }\n";
-                $htmlContent .= "    h1 {\n";
-                $htmlContent .= "      font-size: 20px;\n";
-                $htmlContent .= "      font-weight: 500;\n";
-                $htmlContent .= "      letter-spacing: -0.02em;\n";
-                $htmlContent .= "      color: #fafafa;\n";
-                $htmlContent .= "    }\n";
-                $htmlContent .= "  </style>\n";
-                $htmlContent .= "</head>\n<body>\n";
-                $htmlContent .= "  <h1>Hello, welcome to Locadev!</h1>\n";
-                $htmlContent .= "</body>\n</html>";
-                @file_put_contents($htmlFile, $htmlContent);
+            // Auto create MariaDB database if requested
+            $cleanDb = preg_replace('#[^a-zA-Z0-9_]#', '', $database);
+            if ($createDb && !empty($cleanDb)) {
+                $sendEvent('db', 50, 'Creating MariaDB database', "Database: `{$cleanDb}`");
+                $pdo = get_pdo();
+                if (!$pdo) {
+                    $dbError = 'MariaDB offline';
+                } else {
+                    try {
+                        $pdo->exec("CREATE DATABASE IF NOT EXISTS `{$cleanDb}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+                    } catch (Exception $e) {
+                        $dbError = $e->getMessage();
+                    }
+                }
+                if ($dbError !== '') {
+                    $sendEvent('db', 50, 'Database was not created', $dbError);
+                }
             }
 
-            if (!file_exists($phpFile)) {
-                $phpContent = "<?php\n// " . addslashes($name) . " - Powered by FrankenPHP Locadev\n";
-                $phpContent .= "if (file_exists(__DIR__ . '/index.html')) {\n";
-                $phpContent .= "    readfile(__DIR__ . '/index.html');\n";
-                $phpContent .= "    exit;\n";
-                $phpContent .= "}\n";
-                $phpContent .= "echo 'Hello, welcome to Locadev!';\n";
-                @file_put_contents($phpFile, $phpContent);
+            // Handle CMS / framework presets
+            if ($preset === 'classicpress' || $preset === 'wordpress') {
+                $label = $preset === 'classicpress' ? 'ClassicPress' : 'WordPress';
+                $sendEvent('extract', 70, "Copying {$label} template", 'Preparing core files (fast mirror)');
+                if (!deploy_cms_template($preset, $absRoot, $cmsDir)) {
+                    if ($createdDir) {
+                        delete_directory_recursive($absRoot);
+                    }
+                    $failSite("Failed to install {$label} (check internet connection and ext/zip)");
+                }
+
+                if (!empty($cleanDb)) {
+                    $sendEvent('config', 85, 'Configuring wp-config.php', 'Generating salts & MariaDB credentials');
+                    generate_wp_config_file($absRoot, $cleanDb);
+                }
+            } elseif ($preset === 'laravel') {
+                $sendEvent('extract', 70, 'Installing Laravel via Composer', 'Downloading skeleton & dependencies (1-2 minutes)');
+                $primaryHost = preg_split('/[\s,]+/', preg_replace('#^https?://#i', '', $domain))[0];
+                $laravelResult = deploy_laravel_project($absRoot, $composerDir, $cleanDb, "https://{$primaryHost}");
+                if (empty($laravelResult['success'])) {
+                    if ($createdDir) {
+                        delete_directory_recursive($absRoot);
+                    }
+                    $failSite($laravelResult['error'] ?? 'Unknown error');
+                }
+                $sendEvent('config', 85, 'Configuring .env', 'MariaDB credentials & APP_KEY ready');
+            } elseif ($createFolder) {
+                $sendEvent('files', 75, 'Creating starter files', 'index.html & index.php');
+                if (!is_dir($absRoot)) {
+                    @mkdir($absRoot, 0777, true);
+                }
+                $htmlFile = $absRoot . DIRECTORY_SEPARATOR . 'index.html';
+                $phpFile = $absRoot . DIRECTORY_SEPARATOR . 'index.php';
+                $siteFavicon = $absRoot . DIRECTORY_SEPARATOR . 'favicon.svg';
+
+                // Copy default favicon if available
+                $defaultFavicon = __DIR__ . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR . 'favicon.svg';
+                if (file_exists($defaultFavicon) && !file_exists($siteFavicon)) {
+                    @copy($defaultFavicon, $siteFavicon);
+                }
+
+                if (!file_exists($htmlFile)) {
+                    $htmlContent = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n";
+                    $htmlContent .= "  <meta charset=\"UTF-8\">\n";
+                    $htmlContent .= "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n";
+                    $htmlContent .= "  <title>Hello, welcome to Locadev!</title>\n";
+                    $htmlContent .= "  <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\">\n";
+                    $htmlContent .= "  <style>\n";
+                    $htmlContent .= "    * { box-sizing: border-box; margin: 0; padding: 0; }\n";
+                    $htmlContent .= "    body {\n";
+                    $htmlContent .= "      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;\n";
+                    $htmlContent .= "      background-color: #09090b;\n";
+                    $htmlContent .= "      color: #fafafa;\n";
+                    $htmlContent .= "      min-height: 100vh;\n";
+                    $htmlContent .= "      display: flex;\n";
+                    $htmlContent .= "      align-items: center;\n";
+                    $htmlContent .= "      justify-content: center;\n";
+                    $htmlContent .= "      -webkit-font-smoothing: antialiased;\n";
+                    $htmlContent .= "    }\n";
+                    $htmlContent .= "    h1 {\n";
+                    $htmlContent .= "      font-size: 20px;\n";
+                    $htmlContent .= "      font-weight: 500;\n";
+                    $htmlContent .= "      letter-spacing: -0.02em;\n";
+                    $htmlContent .= "      color: #fafafa;\n";
+                    $htmlContent .= "    }\n";
+                    $htmlContent .= "  </style>\n";
+                    $htmlContent .= "</head>\n<body>\n";
+                    $htmlContent .= "  <h1>Hello, welcome to Locadev!</h1>\n";
+                    $htmlContent .= "</body>\n</html>";
+                    @file_put_contents($htmlFile, $htmlContent);
+                }
+
+                if (!file_exists($phpFile)) {
+                    $safeName = addslashes(str_replace(["\r", "\n"], ' ', $name));
+                    $phpContent = "<?php\n// {$safeName} - Powered by FrankenPHP Locadev\n";
+                    $phpContent .= "if (file_exists(__DIR__ . '/index.html')) {\n";
+                    $phpContent .= "    readfile(__DIR__ . '/index.html');\n";
+                    $phpContent .= "    exit;\n";
+                    $phpContent .= "}\n";
+                    $phpContent .= "echo 'Hello, welcome to Locadev!';\n";
+                    @file_put_contents($phpFile, $phpContent);
+                }
             }
         }
 
         $sendEvent('caddy', 95, 'Registering Caddy virtual host', 'Hot-reloading FrankenPHP runtime');
 
         $sites = load_sites_json($sitesJson, $sitesDir);
-        $found = false;
+        $savedSite = null;
         foreach ($sites as &$s) {
             if ($s['id'] === $id) {
                 $s['name'] = $name;
@@ -1210,17 +1266,15 @@ switch ($action) {
                 $s['php'] = $php;
                 $s['enabled'] = $enabled;
                 $s['database'] = $database;
-                if (!empty($preset) && $preset !== 'blank') {
-                    $s['preset'] = $preset;
-                }
-                $found = true;
+                $s['preset'] = $preset;
+                $savedSite = $s;
                 break;
             }
         }
         unset($s);
 
-        if (!$found) {
-            $sites[] = [
+        if ($savedSite === null) {
+            $savedSite = [
                 'id' => $id,
                 'name' => $name,
                 'domain' => $domain,
@@ -1231,24 +1285,21 @@ switch ($action) {
                 'preset' => $preset,
                 'created_at' => date('Y-m-d H:i:s')
             ];
+            $sites[] = $savedSite;
         }
 
-        // Write site Caddyfile
+        // Write site Caddyfile from the saved record so preserved presets (e.g. laravel -> /public) stay intact
         $caddyFileForSite = $sitesDir . DIRECTORY_SEPARATOR . $id . '.caddy';
         if ($enabled) {
-            $siteObj = [
-                'id' => $id,
-                'name' => $name,
-                'domain' => $domain,
-                'root' => $root,
-                'php' => $php,
-                'preset' => $preset
-            ];
-            file_put_contents($caddyFileForSite, generate_caddy_block($siteObj));
+            file_put_contents($caddyFileForSite, generate_caddy_block($savedSite));
+            if ($isEdit && ($existingSite['domain'] ?? '') !== $domain) {
+                stop_site_tunnel($id); // old tunnel still sends the previous Host header
+            }
         } else {
             if (file_exists($caddyFileForSite)) {
                 @unlink($caddyFileForSite);
             }
+            stop_site_tunnel($id);
         }
 
         save_sites_json($sitesJson, $sites);
@@ -1673,8 +1724,8 @@ switch ($action) {
                 continue;
             }
             $val = trim((string) ($input[$name] ?? ''));
-            // Whitelist: only dropdown values may reach php.ini
-            if (!in_array($val, $d['options'], true)) {
+            // Whitelist: dropdown values, or an unchanged custom value already in php.ini
+            if (!in_array($val, $d['options'], true) && $val !== ($current[$name] ?? null)) {
                 http_response_code(422);
                 hx_toast("Invalid value '{$val}' for {$name}", true);
                 exit;
@@ -1698,6 +1749,7 @@ switch ($action) {
         $crlf = str_contains($raw, "\r\n");
         $eol = $crlf ? "\r\n" : "\n";
         $lines = file($iniPath, FILE_IGNORE_NEW_LINES) ?: [];
+        $done = [];
         $changed = 0;
         for ($i = count($lines) - 1; $i >= 0; $i--) {
             foreach (config_directives() as $name => $d) {
@@ -1708,6 +1760,14 @@ switch ($action) {
                     $changed++;
                     break;
                 }
+            }
+        }
+        // Append any modified directive that had no active line (e.g. commented out in stock php.ini)
+        foreach (config_directives() as $name => $d) {
+            if ($new[$name] !== ($current[$name] ?? null) && !isset($done[$name])) {
+                $lines[] = $name . ' = ' . $new[$name];
+                $done[$name] = true;
+                $changed++;
             }
         }
         $tmp = $iniPath . '.tmp';
@@ -1802,9 +1862,8 @@ switch ($action) {
         // Detached relaunch: wait for this response to flush, kill FrankenPHP, start it
         // again with the same flags as the CLI. MariaDB is not touched.
         if (PHP_OS_FAMILY === 'Windows') {
-            $tmpCmd = tempnam(sys_get_temp_dir(), 'locadev-restart');
-            rename($tmpCmd, $tmpCmd . '.cmd');
-            $tmpCmd .= '.cmd';
+            // Fixed temp path so repeated restarts overwrite one file instead of leaking tempnam copies
+            $tmpCmd = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'locadev-restart.cmd';
             file_put_contents($tmpCmd,
                 "@echo off\r\n"
                 . "timeout /t 2 /nobreak >nul\r\n"

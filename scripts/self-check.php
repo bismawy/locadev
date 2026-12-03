@@ -483,6 +483,156 @@ check('download streams to disk instead of buffering the whole body', (function 
     return $ok && !is_dir($base);
 })());
 
+// Leftover *.old / *.old.old files live inside bin/ext/ as well as bin/; a top-level glob missed
+// them and let tens of MB of stale DLLs pile up and get packed into Windows release bundles.
+check('old binary sweep clears nested bin/ext/*.old* and keeps live files', (function (): bool {
+    require_once dirname(__DIR__) . '/scripts/update.php';
+
+    $base = sys_get_temp_dir() . '/locadev-selfcheck-sweep-' . getmypid();
+    locadev_rm_tree($base);
+    @mkdir($base . '/ext', 0777, true);
+    file_put_contents($base . '/php.exe', 'live');
+    file_put_contents($base . '/php.exe.old', 'stale');
+    file_put_contents($base . '/ext/php_gd.dll', 'live');
+    file_put_contents($base . '/ext/php_gd.dll.old', 'stale');
+    file_put_contents($base . '/ext/php_gd.dll.old.old', 'stale');
+
+    $removed = locadev_sweep_old_binaries($base);
+    $ok = $removed === 3
+        && is_file($base . '/php.exe')
+        && is_file($base . '/ext/php_gd.dll')
+        && !is_file($base . '/php.exe.old')
+        && !is_file($base . '/ext/php_gd.dll.old')
+        && !is_file($base . '/ext/php_gd.dll.old.old');
+
+    locadev_rm_tree($base);
+    return $ok && !is_dir($base);
+})());
+
+echo "Site safety & editing\n";
+// Guard uses a temp $baseDir so a regression in delete_directory_recursive() can never wipe real sites/.
+check('delete_directory_recursive refuses sites/ root and deletes only children inside it', (function (): bool {
+    global $baseDir;
+    $origBase = $baseDir;
+    $tmp = sys_get_temp_dir() . '/locadev-selfcheck-del-' . getmypid();
+    locadev_rm_tree($tmp);
+    @mkdir($tmp . '/sites/child', 0777, true);
+    file_put_contents($tmp . '/sites/keep.txt', 'safe');
+    file_put_contents($tmp . '/sites/child/a.txt', 'bye');
+    try {
+        $baseDir = $tmp;
+        delete_directory_recursive($tmp . '/sites');
+        $keptRoot = is_file($tmp . '/sites/keep.txt') && is_dir($tmp . '/sites/child');
+        delete_directory_recursive($tmp . '/sites/child');
+        $deletedChild = !is_dir($tmp . '/sites/child') && is_file($tmp . '/sites/keep.txt');
+        return $keptRoot && $deletedChild;
+    } finally {
+        $baseDir = $origBase;
+        locadev_rm_tree($tmp);
+    }
+})());
+
+$out = probe(['method' => 'POST', 'post' => ['action' => 'save_site', 'name' => '!!!']]);
+check('save_site rejects names that sanitize to an empty id', str_contains($out, 'at least one letter or number'));
+
+$out = probe(['method' => 'POST', 'post' => ['action' => 'save_site', 'name' => 'bad', 'domain' => "evil.localhost {\nrespond 200"]]);
+check('save_site rejects Caddyfile control characters in domain/root', str_contains($out, 'control characters'));
+
+check('generate_caddy_block strips newlines/braces and quotes roots with spaces or #', (function (): bool {
+    $block = generate_caddy_block([
+        'domain' => "ok.localhost\nrespond 200",
+        'root' => "./sites/ok\n{evil}",
+        'php' => true,
+        'preset' => 'laravel',
+    ]);
+    $quoted = generate_caddy_block([
+        'domain' => 'app.localhost',
+        'root' => './sites/my app#1',
+        'php' => true,
+    ]);
+    return !str_contains($block, "\nrespond")
+        && str_contains($block, 'root * ./sites/okevil/public')
+        && str_contains($quoted, 'root * "./sites/my app#1"');
+})());
+
+check('editing an existing Laravel site preserves preset (/public), database, and enabled state', (function () use ($root): bool {
+    $sitesJson = $root . '/config/sites.json';
+    $sitesDir = $root . '/config/sites';
+    $id = '_selfcheck_lar';
+    $caddyFile = $sitesDir . '/' . $id . '.caddy';
+    $hadJson = is_file($sitesJson);
+    $origJson = $hadJson ? (string) file_get_contents($sitesJson) : '';
+    $sites = $hadJson ? (json_decode($origJson, true) ?: []) : [];
+    $sites[] = [
+        'id' => $id,
+        'name' => 'Selfcheck Lar',
+        'domain' => $id . '.localhost',
+        'root' => './sites/' . $id,
+        'php' => true,
+        'enabled' => true,
+        'database' => 'selfcheck_lar_db',
+        'preset' => 'laravel',
+        'created_at' => '2026-01-01 00:00:00',
+    ];
+    @mkdir($sitesDir, 0777, true);
+    file_put_contents($sitesJson, json_encode($sites, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    try {
+        // Simulates an edit request with preset omitted/blank, database omitted, create_folder=1
+        $out = probe(['method' => 'POST', 'post' => [
+            'action' => 'save_site',
+            'id' => $id,
+            'name' => 'Selfcheck Lar Renamed',
+            'domain' => $id . '.localhost',
+            'root' => './sites/' . $id,
+            'php' => '1',
+            'preset' => 'blank',
+            'create_folder' => '1',
+        ]]);
+        $after = json_decode((string) file_get_contents($sitesJson), true) ?: [];
+        $saved = null;
+        foreach ($after as $s) {
+            if (($s['id'] ?? '') === $id) {
+                $saved = $s;
+                break;
+            }
+        }
+        $caddy = (string) @file_get_contents($caddyFile);
+        return str_contains($out, '"success":true')
+            && ($saved['preset'] ?? '') === 'laravel'
+            && ($saved['database'] ?? '') === 'selfcheck_lar_db'
+            && str_contains($caddy, './sites/' . $id . '/public')
+            && !is_dir($root . '/sites/' . $id);
+    } finally {
+        @unlink($caddyFile);
+        if ($hadJson) {
+            file_put_contents($sitesJson, $origJson);
+        } else {
+            @unlink($sitesJson);
+        }
+    }
+})());
+
+check('update_log_state detects terminal binary-sync and spawn failures', (function (): bool {
+    global $baseDir;
+    $origBase = $baseDir;
+    $tmp = sys_get_temp_dir() . '/locadev-selfcheck-ulog-' . getmypid();
+    locadev_rm_tree($tmp);
+    @mkdir($tmp . '/data', 0777, true);
+    try {
+        $baseDir = $tmp;
+        file_put_contents($tmp . '/data/update.log', "[update] Starting...\n");
+        $running = update_log_state()[1] === false;
+        file_put_contents($tmp . '/data/update.log', "[update] Thin layer is on 1.4.12, but the binaries were NOT updated - see the note above.\n");
+        $binFailDone = update_log_state()[1] === true;
+        file_put_contents($tmp . '/data/update.log', "[update] Could not start the updater process.\n");
+        $spawnFailDone = update_log_state()[1] === true;
+        return $running && $binFailDone && $spawnFailDone;
+    } finally {
+        $baseDir = $origBase;
+        locadev_rm_tree($tmp);
+    }
+})());
+
 ob_end_flush();
 echo $fail === 0 ? "\nALL CHECKS PASSED\n" : "\n$fail CHECK(S) FAILED\n";
 exit($fail === 0 ? 0 : 1);

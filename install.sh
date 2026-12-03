@@ -38,7 +38,11 @@ if [ -z "$FP_URL" ]; then
         Linux:aarch64|Linux:arm64)  FP_URL="frankenphp-linux-aarch64" ;;
         Linux:x86_64)               FP_URL="frankenphp-linux-x86_64" ;;
         Darwin:arm64)               FP_URL="frankenphp-mac-arm64" ;;
-        Darwin:*)                   FP_URL="frankenphp-mac-x86_64" ;;
+        Darwin:*)
+            echo "${C_R}[ERROR] Upstream FrankenPHP dropped Intel macOS static builds (1.13.2+).${C_0}"
+            echo "  Set LOCADEV_FP_URL to a compatible binary URL if you want to install manually."
+            exit 1
+            ;;
         *)
             echo "${C_R}[ERROR] Unsupported platform: $OS $ARCH${C_0}"
             exit 1
@@ -63,10 +67,14 @@ mkdir -p "$INSTALL_DIR"
 # Excludes are matched against the ARCHIVE's member names (locadev-main/sites/...), so a
 # pattern written as "sites/*" matches nothing at all: tar would then be free to replace a
 # symlinked sites/ (user data shared with another OS) with a real, empty directory.
-tar -xzf "$TMP/repo.tgz" -C "$INSTALL_DIR" --strip-components=1 \
-    --exclude='*/data' --exclude='*/data/*' \
-    --exclude='*/sites' --exclude='*/sites/*' \
+TAR_EXCLUDES=(
+    --exclude='*/data' --exclude='*/data/*'
+    --exclude='*/sites' --exclude='*/sites/*'
     --exclude='*/config/sites' --exclude='*/config/sites/*' --exclude='*/config/sites.json'
+)
+# Preserve existing user MariaDB tuning across upgrades (matches install.ps1 and update.php).
+[ -f "$INSTALL_DIR/config/my.cnf" ] && TAR_EXCLUDES+=(--exclude='*/config/my.cnf')
+tar -xzf "$TMP/repo.tgz" -C "$INSTALL_DIR" --strip-components=1 "${TAR_EXCLUDES[@]}"
 
 # ---- [3/5] FrankenPHP binary ----
 echo "${C_Y}[3/5] Downloading FrankenPHP for $OS $ARCH...${C_0}"
@@ -74,7 +82,7 @@ case "$FP_URL" in
     file://*) cp "${FP_URL#file://}" "$INSTALL_DIR/bin/frankenphp" ;;
     *) curl -fL --progress-bar "$FP_URL" -o "$INSTALL_DIR/bin/frankenphp" ;;
 esac
-chmod +x "$INSTALL_DIR/bin/frankenphp" "$INSTALL_DIR/bin/locadev"
+chmod +x "$INSTALL_DIR/bin/frankenphp" "$INSTALL_DIR/bin/locadev" "$INSTALL_DIR/start.sh" "$INSTALL_DIR/stop.sh"
 
 # Linux: non-root users cannot bind ports <1024 - allow :443 without sudo
 if [ "$OS" = Linux ] && command -v setcap >/dev/null 2>&1; then

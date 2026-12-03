@@ -285,7 +285,7 @@ ensure_php_ini() {
         *) [ -n "$cur" ] && [ -d "$cur" ] && return 0 ;;
     esac
     echo "${C_YELLOW}[Locadev] Pointing php.ini extension_dir at this install...${C_RESET}"
-    sed -i.bak "s|^extension_dir = .*|$want|" "$ini" && rm -f "$ini.bak"
+    sed -i.bak "s|^extension_dir[[:space:]]*=.*|$want|" "$ini" && rm -f "$ini.bak"
 }
 
 db_check() {

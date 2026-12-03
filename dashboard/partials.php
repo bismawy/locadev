@@ -111,7 +111,7 @@ function update_log_state(): array {
         return ['', true];
     }
     $text = (string) file_get_contents($log);
-    $done = (bool) preg_match('/\[update\] (Done|Cancelled|Already on|Cannot|Download failed|Extraction failed|WARNING|Unexpected|No bundled PHP)/', $text)
+    $done = (bool) preg_match('/\[update\] (Done|Cancelled|Already on|Cannot|Download failed|Extraction failed|WARNING|Unexpected|No bundled PHP|Thin layer is on|Could not start|Another update|No terminal)/', $text)
         || time() - filemtime($log) > 150; // > the updater's 120s download timeout: a slow link is not "finished"
     return [$text, $done];
 }
@@ -486,9 +486,9 @@ function partial_databases(array $params): string {
 /* ================= System Info ================= */
 
 function partial_system_info(): string {
-    global $baseDir, $sitesJson;
+    global $baseDir, $sitesJson, $sitesDir;
 
-    $sites = load_sites_json($sitesJson, dirname($sitesJson));
+    $sites = load_sites_json($sitesJson, $sitesDir);
 
     // Versions come from the binary, not the PHP serving this request: sites can run
     // on a different binary than the one serving this dashboard.
@@ -691,7 +691,7 @@ function partial_configuration(): string {
         . '<span class="cell-muted" style="font-size:0.8125rem">Changes are written to bin/php.ini and applied after a server restart.</span>'
         . '</div><div class="toolbar-right">'
         . '<button type="button" class="btn btn-primary" id="save-config-btn" disabled hx-post="' . e(hx_url('save_configuration')) . '" hx-include="#config-form" hx-swap="none"'
-        . ' hx-on::after:request="resetConfigSnapshot()">'
+        . ' hx-on::after:request="if((event.detail?.ctx?.response?.status ?? 500) < 400) resetConfigSnapshot()">'
         . ico('check', 14) . '<span>Save Configuration</span></button>'
         . $restartBtn
         . '</div></div>';
@@ -705,7 +705,7 @@ function partial_configuration(): string {
         $html .= '<tr><td><span class="table-col-text">' . e($d['label']) . '</span><br>'
             . '<code class="cell-muted" style="font-size:0.75rem">' . e($name) . '</code></td><td>';
         if ($d['type'] === 'switch') {
-            $on = strtoupper((string) $current) === 'ON';
+            $on = in_array(strtolower((string) $current), ['on', '1', 'true', 'yes'], true);
             $html .= render_switch($on, $d['label'], [], ['name' => $name, 'value' => $on ? 'On' : 'Off']);
         } else {
             $opts = $d['options'];

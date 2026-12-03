@@ -7,7 +7,7 @@
 
 # Locadev
 
-A self-contained local web development environment — FrankenPHP, Caddy & MariaDB — for Windows, Linux, and macOS. No Docker. No WSL. No configuration.
+A self-contained local web development environment (FrankenPHP, Caddy, and MariaDB) for Windows, Linux, and macOS. No Docker. No WSL. No configuration.
 
 [Report an Issue](https://github.com/bismawy/locadev/issues)
 
@@ -24,13 +24,13 @@ A self-contained local web development environment — FrankenPHP, Caddy & Maria
 ## Features
 
 - **One Folder, Everything Included:** FrankenPHP + Caddy + PHP and MariaDB bundled in a single directory on Windows; Linux/macOS fetch the matching official static binaries.
-- **Automatic Local HTTPS:** Every site gets its own `https://<name>.localhost` domain with TLS auto-provisioned by Caddy's internal CA — no port numbers, no certificate warnings after the first trust.
+- **Automatic Local HTTPS:** Every site gets its own `https://<name>.localhost` domain with TLS auto-provisioned by Caddy's internal CA, with no port numbers or certificate warnings after the first trust.
 - **Web Dashboard:** Create, enable/disable, and delete sites visually; create/drop databases; hot-reload Caddy with zero downtime. No terminal required.
-- **Share a Site Online:** One click in the dashboard Actions column publishes a site through a free Cloudflare Quick Tunnel — no account, no DNS; `cloudflared` is fetched automatically on first use.
+- **Share a Site Online:** One click in the dashboard Actions column publishes a site through a free Cloudflare Quick Tunnel. No account or DNS is needed, and `cloudflared` downloads on first use.
 - **CMS & Framework Presets:** One click installs ClassicPress or WordPress, or scaffolds a fresh Laravel app via Composer (auto-downloaded, `.env` + `APP_KEY` + migrations included).
 - **Background by Design:** Services start hidden, poll their ports until actually ready, and stay out of your taskbar. Stop is graceful (admin API + `mariadb-admin shutdown`), never a hard kill.
 - **Cross-Platform CLI:** The same `locadev` command works identically in PowerShell, CMD, Git Bash, zsh, and plain sh.
-- **Upgrade-Safe Data:** Re-running the installer upgrades in place — `data/`, `sites/`, and your site registry are never touched.
+- **Upgrade-Safe Data:** Re-running the installer upgrades in place without touching `data/`, `sites/`, or your site registry.
 
 ## Installation
 
@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/bismawy/locadev/main/install.sh | b
 - Grants FrankenPHP permission to bind `:80`/`:443` without root (`setcap`). If that step is skipped, run:
   `sudo setcap cap_net_bind_service=+ep ~/locadev/bin/frankenphp`
 - There is no `bin/php.ini` here (static FrankenPHP), so the dashboard's PHP Configuration and
-  Extensions pages have nothing to edit — settings live in the `Caddyfile` and the PHP build
+  Extensions pages have nothing to edit because settings live in the `Caddyfile` and the PHP build
   itself. Those two pages only apply to the Windows install, which ships a bundled PHP.
 
 </details>
@@ -148,16 +148,15 @@ What an update does and does not touch:
 
 | | |
 | :--- | :--- |
-| Updated | `dashboard/`, `scripts/`, `bin/locadev`, `Caddyfile`, `start.sh`/`stop.sh`, `README.md` |
-| Never touched | `data/`, `sites/`, `config/sites/`, `config/sites.json`, `config/my.cnf`, `.git` |
-| Never touched, on purpose | The binaries (`bin/frankenphp`, `bin/php.exe`, MariaDB) — Windows locks a running `.exe`, and on Linux replacing `bin/frankenphp` drops the `setcap` that lets it bind `:443`. Re-run the installer when you want newer binaries. |
+| Updated | `dashboard/`, `scripts/`, `bin/locadev`, `Caddyfile`, `start.sh`/`stop.sh`, `README.md`, and runtime binaries in `bin/` (pass `--no-bin` to skip binary refresh; locked Windows binaries are renamed and swept on the next run) |
+| Never touched | `data/`, `sites/`, `config/sites/`, `config/sites.json`, `config/my.cnf`, `bin/php.ini`, `.git` |
 
 The skip list is explicit code, not a `tar --exclude` pattern: the release archive names its entries
 `locadev-main/sites/...`, so a pattern like `sites/*` never matched anything and `tar` was free to
 replace a symlinked `sites/` (the dual-boot setup below) with a real directory.
 
-If an update ever goes wrong, the previous version is one command away — release bundles are
-immutable, so `locadev update --tag=v1.3.0` puts the old files back. Your data is never part of it.
+If an update goes wrong, the previous version is one command away because release bundles are
+immutable: `locadev update --tag=v1.3.0` puts the old files back without touching your data.
 
 ## How It Works
 
@@ -165,8 +164,8 @@ immutable, so `locadev update --tag=v1.3.0` puts the old files back. Your data i
 <summary><b>Background operations</b></summary>
 
 - **Start** launches each service *hidden* (PowerShell `Start-Process -WindowStyle Hidden` on Windows, background process on Unix), then polls the port until the service is actually ready (up to 30 s) before reporting `[ONLINE]`.
-- **Stop** is graceful: Caddy is stopped via its admin API (`POST /stop`), MariaDB via `mariadb-admin shutdown`, and the process is awaited until fully flushed — force-kill is only a fallback, so no InnoDB crash recovery on the next start.
-- **Reload** asks the running Caddy to re-read the Caddyfile with zero downtime — no dropped requests.
+- **Stop** is graceful: Caddy stops via its admin API (`POST /stop`), MariaDB via `mariadb-admin shutdown`, and each process is awaited until flushed. Force-kill is only a fallback, avoiding InnoDB crash recovery on the next start.
+- **Reload** asks the running Caddy to re-read the Caddyfile with zero downtime and no dropped requests.
 
 </details>
 
@@ -201,8 +200,8 @@ Locadev/
 default_bind 127.0.0.1 ::1     # Caddy, admin API, and MariaDB: loopback only
 ```
 
-- The dashboard API has no auth and MariaDB root has no password — this is safe *only* because everything stays on localhost. Do **not** remove the loopback bind unless you add auth.
-- The **only** way anything leaves localhost is the per-site tunnel button (below). Those URLs are random, public, and unauthenticated — stop the tunnel when you are done sharing.
+- The dashboard API has no auth and MariaDB root has no password. This is safe *only* because everything stays on localhost. Do **not** remove the loopback bind unless you add auth.
+- The **only** way anything leaves localhost is the per-site tunnel button (below). Those URLs are random, public, and unauthenticated, so stop the tunnel when you are done sharing.
 
 </details>
 
@@ -235,7 +234,7 @@ locadev start
 
 Locadev keeps using its own `data/mariadb` and config either way. When the MariaDB binary changes - bundled update or override - `locadev start` notices and runs `mariadb-upgrade` once, so an older data directory is repaired instead of left serving errors. The version it last upgraded for is written to `data/mariadb/.locadev-version`; delete that file to force a re-check. If the upgrade fails, the start prints the command to run by hand and your data is untouched.
 
-Current versions are on the dashboard: System Info reads them straight from the binaries — FrankenPHP together with the PHP and Caddy it embeds, MariaDB, and cloudflared ("not downloaded yet" until the first tunnel) — and the PHP Runtime card shows the PHP build. The **Copy version summary** button there puts a plain-text block on your clipboard for bug reports.
+Current versions are on the dashboard: System Info reads them straight from the binaries (FrankenPHP with its embedded PHP and Caddy, MariaDB, and cloudflared, which shows "not downloaded yet" until the first tunnel), and the PHP Runtime card shows the PHP build. The **Copy version summary** button puts a plain-text block on your clipboard for bug reports.
 
 </details>
 
@@ -244,26 +243,26 @@ Current versions are on the dashboard: System Info reads them straight from the 
 The **globe button** in a site's *Actions* column publishes that single site to the internet through a free Cloudflare Quick Tunnel.
 
 - **First click:** a progress toast appears immediately (the first run downloads `cloudflared`, ~50 MB, into `bin/`, so this can take up to half a minute), then the finished toast reports the public URL.
-- **While online:** the row gains a **link button** — it opens the public URL in a new tab and its tooltip shows the full URL. **Hover it to read the domain**; the URL is never printed inline.
-- **Stop:** click the globe again, or disable/delete the site — Locadev kills the matching `cloudflared` process for you.
+- **While online:** the row gains a **link button** that opens the public URL in a new tab and shows the full URL on hover. **Hover it to read the domain**; the URL is never printed inline.
+- **Stop:** click the globe again, or disable/delete the site. Locadev kills the matching `cloudflared` process for you.
 - **Ephemeral by design:** the URL is random, changes on every start, and dies with the process. Reloading Caddy does not restore tunnels, and `locadev stop` shuts them down along with the server; just click again when you need a new URL.
 - **Only enabled sites** can be published, and the dashboard itself is never exposed.
-- **CMS URLs are handled for you:** WordPress/ClassicPress store absolute URLs (`https://<name>.localhost`), which would leave remote visitors (e.g. phones) with missing CSS and fonts. When a tunnel starts, Locadev installs a small mu-plugin at `wp-content/mu-plugins/locadev-tunnel-url.php` that serves the site from the tunnel host for the requests arriving through it — no database change, and your local URL keeps working exactly as before. Only URLs generated by the CMS are rewritten; absolute URLs hard-coded inside post content are not.
+- **CMS URLs are handled for you:** WordPress/ClassicPress store absolute URLs (`https://<name>.localhost`), which would leave remote visitors (e.g. phones) with missing CSS and fonts. When a tunnel starts, Locadev installs a small mu-plugin at `wp-content/mu-plugins/locadev-tunnel-url.php` that serves the site from the tunnel host for the requests arriving through it, with no database change, so your local URL keeps working as before. Only URLs generated by the CMS are rewritten; absolute URLs hard-coded inside post content are not.
 - Treat the tunnel as a preview/sharing tool rather than a hosting replacement: the URL is random and changes on every start.
 
 Each site's log lives in `data/tunnels/<id>.log`; running tunnels are tracked in `data/tunnels.json`.
 
 ## AdminNeo (optional)
 
-The Databases page links to [AdminNeo](https://www.adminneo.org/) at `https://adminneo.localhost` — a
+The Databases page links to [AdminNeo](https://www.adminneo.org/) at `https://adminneo.localhost`, a
 one-file database manager served from `data/adminer`, loopback-only, under the same protection as the
 dashboard. Default login is `root` / `locadev`: **`locadev` is the application password**, while the
 MariaDB root it connects as has no password.
 
-Those files live in `data/`, which no release and no installer ever writes — they are user data, and
-the config next to them holds your own password. So a fresh install has none, and the Databases page
+Those files live in `data/`, which no release and no installer ever writes because they are user data
+and the config next to them holds your own password. A fresh install has none, so the Databases page
 shows **Install AdminNeo** instead of a link that would 404. That button downloads Locadev's mirror of
-the file (`adminneo-<version>.zip` on the release, Apache-2.0 or GPL-2 — upstream publishes no release
+the file (`adminneo-<version>.zip` on the release, Apache-2.0 or GPL-2; upstream publishes no release
 asset and keeps `adminneo.php` out of its repository) and writes it with a default config. To change
 the password, edit `data/adminer/adminneo-config.php`; nothing overwrites an existing config.
 
@@ -333,7 +332,7 @@ cat data/tunnels/<site-id>.log
 ```
 
 - `Download failed` → no internet, or the GitHub release is unreachable from this machine.
-- `cloudflared did not come up` → egress on UDP 7844 (QUIC) and HTTPS is blocked or filtered —
+- `cloudflared did not come up` → egress on UDP 7844 (QUIC) and HTTPS is blocked or filtered,
   common on corporate/guest networks. Stop the tunnel and retry from another network.
 - Nothing at all in the log → the site is disabled (enable it first) or the request never reached PHP.
 
@@ -361,7 +360,7 @@ locadev restart         # clean slate
 <details>
 <summary>Browser warns about the self-signed certificate</summary>
 
-Certificates are auto-provisioned by Caddy's internal CA for every `*.localhost` domain. Your browser may show a warning on first visit — proceed, or install the local CA:
+Certificates are auto-provisioned by Caddy's internal CA for every `*.localhost` domain. Your browser may show a warning on first visit; proceed, or install the local CA:
 
 ```bash
 bin/frankenphp trust   # Windows/Linux: install the Caddy local CA into the system trust store
@@ -373,7 +372,7 @@ bin/frankenphp trust   # Windows/Linux: install the Caddy local CA into the syst
 <summary>The <code>locadev</code> command isn't found after installing</summary>
 
 - **Windows:** open a *new* terminal (PATH changes don't affect already-open windows).
-- **Linux/macOS:** run `source ~/.zshrc` (or `~/.bashrc`), or open a new terminal — `~/.local/bin` was added on install.
+- **Linux/macOS:** run `source ~/.zshrc` (or `~/.bashrc`), or open a new terminal, since `~/.local/bin` was added on install.
 
 </details>
 

@@ -79,7 +79,16 @@ New-Item -ItemType Directory -Path "$InstallDir\data","$InstallDir\sites","$Inst
 if (-not (Test-Path "$InstallDir\config\my.cnf")) {
     Copy-Item "$RepoSrc\config\my.cnf" "$InstallDir\config\my.cnf" -ErrorAction SilentlyContinue
 }
+# Preserve existing user bin/php.ini across upgrades (dashboard config & enabled extensions)
+$KeepIni = $null
+if (Test-Path "$InstallDir\bin\php.ini") {
+    $KeepIni = "$Tmp\php.ini.keep"
+    Copy-Item "$InstallDir\bin\php.ini" $KeepIni -Force
+}
 Expand-Archive "$Tmp\bin.zip" "$InstallDir\bin" -Force
+if ($KeepIni -and (Test-Path $KeepIni)) {
+    Copy-Item $KeepIni "$InstallDir\bin\php.ini" -Force
+}
 Remove-Item $Tmp -Recurse -Force -ErrorAction SilentlyContinue
 
 # ---- [5/5] PATH ----
