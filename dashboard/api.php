@@ -106,6 +106,8 @@ function delete_directory_recursive($dir) {
     } else {
         exec('rm -rf ' . escapeshellarg($real));
     }
+    // External rm/rd bypasses PHP's unlink/rmdir hooks, leaving is_dir() stale on PHP 8.1.
+    clearstatcache(true);
 }
 
 // Always extract site files straight from the trusted .zip archive (downloaded over
