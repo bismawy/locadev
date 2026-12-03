@@ -53,7 +53,11 @@ fi
 
 # ---- [1/5] Stop running services (upgrade-safe) ----
 echo "${C_Y}[1/5] Stopping running services...${C_0}"
-command -v locadev >/dev/null 2>&1 && locadev stop >/dev/null 2>&1 || true
+if [ -x "$INSTALL_DIR/bin/locadev" ]; then
+    "$INSTALL_DIR/bin/locadev" stop >/dev/null 2>&1 || true
+elif command -v locadev >/dev/null 2>&1; then
+    locadev stop >/dev/null 2>&1 || true
+fi
 
 # ---- [2/5] Repo (thin) ----
 echo "${C_Y}[2/5] Downloading Locadev (scripts + dashboard)...${C_0}"
@@ -83,6 +87,14 @@ case "$FP_URL" in
     *) curl -fL --progress-bar "$FP_URL" -o "$INSTALL_DIR/bin/frankenphp" ;;
 esac
 chmod +x "$INSTALL_DIR/bin/frankenphp" "$INSTALL_DIR/bin/locadev" "$INSTALL_DIR/start.sh" "$INSTALL_DIR/stop.sh"
+
+# Record the installed release tag in data/bin.json so the first `locadev update` does not
+# re-download the FrankenPHP binary that was just installed.
+INSTALLED_VER="$(sed -n "s/.*define('LOCODEV_VERSION',[[:space:]]*'\([^']*\)').*/\1/p" "$INSTALL_DIR/dashboard/api.php" 2>/dev/null | head -n1)"
+if [ -n "$INSTALLED_VER" ]; then
+    mkdir -p "$INSTALL_DIR/data"
+    printf '{"tag":"v%s","source":"install.sh","at":"%s"}\n' "$INSTALLED_VER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$INSTALL_DIR/data/bin.json"
+fi
 
 # Linux: non-root users cannot bind ports <1024 - allow :443 without sudo
 if [ "$OS" = Linux ] && command -v setcap >/dev/null 2>&1; then

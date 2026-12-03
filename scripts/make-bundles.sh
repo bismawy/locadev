@@ -32,6 +32,18 @@ echo "==> locadev-bin-win-x64.zip"
     --exclude './cloudflared.exe' --exclude './cloudflared' \
     --exclude './license.txt' --exclude './readme-redist-bins.txt' \
     --exclude '*.old' --exclude '*.old.*' --exclude '*.bak' --exclude '*.tmp' --exclude '*.pdb' \
+    --exclude './mariadb/include' --exclude './mariadb/lib/*.lib' --exclude './mariadb/bin/server.lib' \
+    --exclude './mariadb/bin/mariabackup.exe' --exclude './mariadb/bin/mariadb-backup.exe' \
+    --exclude './mariadb/bin/mbstream.exe' --exclude './mariadb/bin/myrocks_hotbackup' \
+    --exclude './mariadb/bin/sst_dump.exe' --exclude './mariadb/bin/innochecksum.exe' \
+    --exclude './mariadb/bin/aria_*.exe' --exclude './mariadb/bin/myisam*.exe' \
+    --exclude './mariadb/bin/mariadb-binlog.exe' --exclude './mariadb/bin/mariadb-conv.exe' \
+    --exclude './mariadb/bin/mariadb-import.exe' --exclude './mariadb/bin/mariadb-ldb.exe' \
+    --exclude './mariadb/bin/mariadb-plugin.exe' --exclude './mariadb/bin/mariadb-show.exe' \
+    --exclude './mariadb/bin/mariadb-slap.exe' --exclude './mariadb/bin/mariadb-tzinfo-to-sql.exe' \
+    --exclude './mariadb/bin/mariadb-upgrade-service.exe' --exclude './mariadb/bin/mariadb-upgrade-wizard.exe' \
+    --exclude './mariadb/bin/perror.exe' --exclude './mariadb/bin/replace.exe' \
+    --exclude './mariadb/bin/mysql*.exe' --exclude './mariadb/bin/mysql_config.pl' \
     .)
 
 # ===== 2. Thin repo bundle: scripts, dashboard, config, CLI (what installers download first) =====

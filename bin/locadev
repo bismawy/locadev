@@ -357,11 +357,13 @@ start_db() {
 start_web() {
     { port_open 8080 || port_open 443; } && return 0
     ensure_php_ini
+    mkdir -p "$LOCADEV_DIR/data"
+    local log="$LOCADEV_DIR/data/frankenphp.log"
     echo "${C_YELLOW}[Locadev] Starting FrankenPHP...${C_RESET}"
     if [ -f "$LOCADEV_DIR/bin/frankenphp.exe" ]; then
-        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "\$env:PHPRC='$LOCADEV_DIR\\bin'; Start-Process -FilePath '$LOCADEV_DIR\\bin\\frankenphp.exe' -ArgumentList 'run --config Caddyfile' -WorkingDirectory '$LOCADEV_DIR' -WindowStyle Hidden" 2>/dev/null
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "\$env:PHPRC='$LOCADEV_DIR\\bin'; Start-Process -FilePath '$LOCADEV_DIR\\bin\\frankenphp.exe' -ArgumentList 'run --config Caddyfile' -WorkingDirectory '$LOCADEV_DIR' -RedirectStandardError '$LOCADEV_DIR\\data\\frankenphp.log' -WindowStyle Hidden" 2>/dev/null
     elif [ -x "$LOCADEV_DIR/bin/frankenphp" ]; then
-        (cd "$LOCADEV_DIR" && ./bin/frankenphp run --config Caddyfile > /dev/null 2>&1 &)
+        (cd "$LOCADEV_DIR" && ./bin/frankenphp run --config Caddyfile >> "$log" 2>&1 &)
     else
         echo "${C_RED}[Locadev] FrankenPHP binary not found.${C_RESET}"
         return 1
@@ -369,7 +371,8 @@ start_web() {
     if wait_port 8080 30; then
         return 0
     else
-        echo "${C_RED}[Locadev] ERROR: FrankenPHP did not start within 30s. Check the Caddyfile.${C_RESET}"
+        echo "${C_RED}[Locadev] ERROR: FrankenPHP did not start within 30s. Check Caddyfile and data/frankenphp.log${C_RESET}"
+        [ -s "$log" ] && tail -n 10 "$log"
         return 1
     fi
 }

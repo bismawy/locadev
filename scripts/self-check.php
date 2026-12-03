@@ -633,6 +633,28 @@ check('update_log_state detects terminal binary-sync and spawn failures', (funct
     }
 })());
 
+check('partial_update skips GitHub checks while an update is running or just finished', (function (): bool {
+    global $baseDir;
+    $origBase = $baseDir;
+    $tmp = sys_get_temp_dir() . '/locadev-selfcheck-upanel-' . getmypid();
+    locadev_rm_tree($tmp);
+    @mkdir($tmp . '/data', 0777, true);
+    try {
+        $baseDir = $tmp;
+        file_put_contents($tmp . '/data/update.log', "[update] Downloading...\n");
+        $runningHtml = partial_update();
+        file_put_contents($tmp . '/data/update.log', "[update] Done - now on 1.4.12.\n");
+        $doneHtml = partial_update();
+        return str_contains($runningHtml, 'Updating Locadev...')
+            && !str_contains($runningHtml, 'Update now')
+            && str_contains($doneHtml, 'Restart server')
+            && !str_contains($doneHtml, 'Update now');
+    } finally {
+        $baseDir = $origBase;
+        locadev_rm_tree($tmp);
+    }
+})());
+
 ob_end_flush();
 echo $fail === 0 ? "\nALL CHECKS PASSED\n" : "\n$fail CHECK(S) FAILED\n";
 exit($fail === 0 ? 0 : 1);

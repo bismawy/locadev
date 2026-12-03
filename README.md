@@ -13,7 +13,7 @@ A self-contained local web development environment (FrankenPHP, Caddy, and Maria
 
 ![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-FCC624?logo=linux&logoColor=black)
-![macOS](https://img.shields.io/badge/macOS-arm64%20%7C%20Intel-999999?logo=apple&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-999999?logo=apple&logoColor=white)
 ![FrankenPHP](https://img.shields.io/badge/PHP-FrankenPHP%20%26%20Caddy-7A86B8?logo=php&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
@@ -59,20 +59,20 @@ curl -fsSL https://raw.githubusercontent.com/bismawy/locadev/main/install.sh | b
 - Installs MariaDB automatically via your package manager (`pacman`, `apt`, `dnf`, `zypper`) if missing.
 - Grants FrankenPHP permission to bind `:80`/`:443` without root (`setcap`). If that step is skipped, run:
   `sudo setcap cap_net_bind_service=+ep ~/locadev/bin/frankenphp`
-- There is no `bin/php.ini` here (static FrankenPHP), so the dashboard's PHP Configuration and
-  Extensions pages have nothing to edit because settings live in the `Caddyfile` and the PHP build
-  itself. Those two pages only apply to the Windows install, which ships a bundled PHP.
+- Static FrankenPHP has no `bin/php.ini` by default. Click **Create php.ini** on the dashboard's
+  PHP Configuration page to generate one loaded via `PHPRC`. Compiled-in extensions appear on the
+  Built-in tab and cannot be toggled at runtime (toggling extensions applies to the Windows build).
 
 </details>
 
 <details>
-<summary><b>macOS</b> (arm64 &amp; Intel)</summary>
+<summary><b>macOS</b> (Apple Silicon / arm64)</summary>
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bismawy/locadev/main/install.sh | bash
 ```
 
-- Same installer as Linux; downloads the official macOS FrankenPHP build for your architecture.
+- Same installer as Linux; downloads the official Apple Silicon FrankenPHP build (upstream dropped Intel macOS static builds in 1.13.2+; set `LOCADEV_FP_URL` to supply a custom binary).
 - Installs MariaDB via Homebrew if missing.
 
 </details>
@@ -212,7 +212,7 @@ default_bind 127.0.0.1 ::1     # Caddy, admin API, and MariaDB: loopback only
 | :--- | :--- | :--- |
 | Windows x64 | bundled `bin/frankenphp.exe` | bundled `bin/mariadb/` |
 | Linux x86_64 / aarch64 | official static build (installer) | system `mariadbd` |
-| macOS (arm64 / Intel) | official static build (installer) | Homebrew MariaDB |
+| macOS (arm64 / Apple Silicon) | official static build (installer) | Homebrew MariaDB |
 
 </details>
 

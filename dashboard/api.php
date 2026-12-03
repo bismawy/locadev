@@ -1604,7 +1604,7 @@ switch ($action) {
             // the button gives feedback without the page having to be read.
             $status = update_status_text();
             hx_toast($status['toast'], $status['error']);
-            echo partial_update_response(false);
+            echo partial_update_response(false, $status);
             exit;
         }
         echo json_encode(locadev_check_json($baseDir));
