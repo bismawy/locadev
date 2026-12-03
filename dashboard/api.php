@@ -419,18 +419,20 @@ function save_sites_json($sitesJson, $sites) {
 }
 
 function generate_caddy_block($site) {
-    $clean = static fn(string $v): string => trim(str_replace(["\r", "\n", '{', '}', '#'], '', $v));
-    $domainStr = implode(', ', array_filter(array_map($clean, explode(',', (string) ($site['domain'] ?? '')))));
-    // Normalize path for the Caddyfile
-    $root = str_replace('\\', '/', rtrim($clean((string) ($site['root'] ?? '')), '/\\'));
+    $cleanDomain = static fn(string $v): string => trim(str_replace(["\r", "\n", '{', '}', '#', '"'], '', $v));
+    $cleanRoot = static fn(string $v): string => trim(str_replace(["\r", "\n", '{', '}', '"'], '', $v));
+    $domainStr = implode(', ', array_filter(array_map($cleanDomain, explode(',', (string) ($site['domain'] ?? '')))));
+    // Normalize path for the Caddyfile; quote if it contains spaces or '#' so Caddy parses it as one token.
+    $root = str_replace('\\', '/', rtrim($cleanRoot((string) ($site['root'] ?? '')), '/\\'));
     // Laravel serves from the public/ subdirectory
     if (($site['preset'] ?? '') === 'laravel') {
         $root .= '/public';
     }
+    $rootToken = strpbrk($root, " \t#") !== false ? '"' . $root . '"' : $root;
 
     $content = "{$domainStr} {\n";
     $content .= "\ttls internal\n";
-    $content .= "\troot * {$root}\n";
+    $content .= "\troot * {$rootToken}\n";
     $content .= "\tencode zstd gzip\n";
     if (!empty($site['php'])) {
         $content .= "\tphp_server\n";
@@ -1070,8 +1072,8 @@ switch ($action) {
             $root = './sites/' . $id;
         }
 
-        if (preg_match('/[\r\n{}#]/', $domain) || preg_match('/[\r\n{}#]/', $root)) {
-            $failSite('Domain and document root cannot contain newlines or Caddy control characters');
+        if (preg_match('/[\r\n{}#"]/', $domain) || preg_match('/[\r\n{}"]/', $root)) {
+            $failSite('Domain and document root cannot contain newlines, quotes, or Caddy control characters');
         }
 
         $absRoot = $root;
@@ -1096,7 +1098,8 @@ switch ($action) {
             $preset = (!empty($input['preset']) && $input['preset'] !== 'blank')
                 ? $preset
                 : (string) ($existingSite['preset'] ?? 'blank');
-            $database = (array_key_exists('database', $input) && trim((string) $input['database']) !== '')
+            // Dashboard edit omits `database`, preserving the stored value; API callers may still pass '' to clear it.
+            $database = array_key_exists('database', $input)
                 ? trim((string) $input['database'])
                 : (string) ($existingSite['database'] ?? '');
             $createFolder = false;
@@ -1141,9 +1144,10 @@ switch ($action) {
 
         $dbError = '';
         if (!$isEdit) {
+            $createdDir = false;
             if (!is_dir($absRoot)) {
                 $sendEvent('dir', 30, 'Preparing project directory', $absRoot);
-                @mkdir($absRoot, 0777, true);
+                $createdDir = @mkdir($absRoot, 0777, true);
             }
 
             // Auto create MariaDB database if requested
@@ -1170,6 +1174,9 @@ switch ($action) {
                 $label = $preset === 'classicpress' ? 'ClassicPress' : 'WordPress';
                 $sendEvent('extract', 70, "Copying {$label} template", 'Preparing core files (fast mirror)');
                 if (!deploy_cms_template($preset, $absRoot, $cmsDir)) {
+                    if ($createdDir) {
+                        delete_directory_recursive($absRoot);
+                    }
                     $failSite("Failed to install {$label} (check internet connection and ext/zip)");
                 }
 
@@ -1182,6 +1189,9 @@ switch ($action) {
                 $primaryHost = preg_split('/[\s,]+/', preg_replace('#^https?://#i', '', $domain))[0];
                 $laravelResult = deploy_laravel_project($absRoot, $composerDir, $cleanDb, "https://{$primaryHost}");
                 if (empty($laravelResult['success'])) {
+                    if ($createdDir) {
+                        delete_directory_recursive($absRoot);
+                    }
                     $failSite($laravelResult['error'] ?? 'Unknown error');
                 }
                 $sendEvent('config', 85, 'Configuring .env', 'MariaDB credentials & APP_KEY ready');
@@ -1282,6 +1292,9 @@ switch ($action) {
         $caddyFileForSite = $sitesDir . DIRECTORY_SEPARATOR . $id . '.caddy';
         if ($enabled) {
             file_put_contents($caddyFileForSite, generate_caddy_block($savedSite));
+            if ($isEdit && ($existingSite['domain'] ?? '') !== $domain) {
+                stop_site_tunnel($id); // old tunnel still sends the previous Host header
+            }
         } else {
             if (file_exists($caddyFileForSite)) {
                 @unlink($caddyFileForSite);

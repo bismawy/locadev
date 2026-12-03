@@ -538,14 +538,21 @@ check('save_site rejects names that sanitize to an empty id', str_contains($out,
 $out = probe(['method' => 'POST', 'post' => ['action' => 'save_site', 'name' => 'bad', 'domain' => "evil.localhost {\nrespond 200"]]);
 check('save_site rejects Caddyfile control characters in domain/root', str_contains($out, 'control characters'));
 
-check('generate_caddy_block strips newlines and braces from domain and root', (function (): bool {
+check('generate_caddy_block strips newlines/braces and quotes roots with spaces or #', (function (): bool {
     $block = generate_caddy_block([
         'domain' => "ok.localhost\nrespond 200",
         'root' => "./sites/ok\n{evil}",
         'php' => true,
         'preset' => 'laravel',
     ]);
-    return !str_contains($block, "\nrespond") && str_contains($block, 'root * ./sites/okevil/public');
+    $quoted = generate_caddy_block([
+        'domain' => 'app.localhost',
+        'root' => './sites/my app#1',
+        'php' => true,
+    ]);
+    return !str_contains($block, "\nrespond")
+        && str_contains($block, 'root * ./sites/okevil/public')
+        && str_contains($quoted, 'root * "./sites/my app#1"');
 })());
 
 check('editing an existing Laravel site preserves preset (/public), database, and enabled state', (function () use ($root): bool {

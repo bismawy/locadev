@@ -705,7 +705,7 @@ function partial_configuration(): string {
         $html .= '<tr><td><span class="table-col-text">' . e($d['label']) . '</span><br>'
             . '<code class="cell-muted" style="font-size:0.75rem">' . e($name) . '</code></td><td>';
         if ($d['type'] === 'switch') {
-            $on = strtoupper((string) $current) === 'ON';
+            $on = in_array(strtolower((string) $current), ['on', '1', 'true', 'yes'], true);
             $html .= render_switch($on, $d['label'], [], ['name' => $name, 'value' => $on ? 'On' : 'Off']);
         } else {
             $opts = $d['options'];
