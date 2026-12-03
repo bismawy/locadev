@@ -321,7 +321,7 @@ set "PHP_INI=%LOCADEV_DIR%\bin\php.ini"
 if not exist "%PHP_INI%" goto :eof
 if not exist "%LOCADEV_DIR%\bin\ext" goto :eof
 set "LOCADEV_DIR_FWD=%LOCADEV_DIR:\=/%"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$q=[char]34; $p='%PHP_INI%'; $d='%LOCADEV_DIR_FWD%/bin/ext'; if (-not (Test-Path $d)) { exit }; $t=[IO.File]::ReadAllText($p); $m=[regex]::Match($t, '(?m)^extension_dir\s*=\s*' + $q + '?([^' + $q + '\r\n]*)'); if (-not $m.Success) { exit }; $c=$m.Groups[1].Value.Trim(); if ($c -eq $d) { exit }; if ((Test-Path $c) -and ($c -notmatch '[/\\]bin[/\\]ext[/\\]?$')) { exit }; [IO.File]::WriteAllText($p, ($t -replace '(?m)^extension_dir = .*', ('extension_dir = ' + $q + $d + $q)))" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$q=[char]34; $p='%PHP_INI%'; $d='%LOCADEV_DIR_FWD%/bin/ext'; if (-not (Test-Path $d)) { exit }; $t=[IO.File]::ReadAllText($p); $m=[regex]::Match($t, '(?m)^extension_dir\s*=\s*' + $q + '?([^' + $q + '\r\n]*)'); if (-not $m.Success) { exit }; $c=$m.Groups[1].Value.Trim(); if ($c -eq $d) { exit }; if ((Test-Path $c) -and ($c -notmatch '[/\\]bin[/\\]ext[/\\]?$')) { exit }; [IO.File]::WriteAllText($p, ($t -replace '(?m)^extension_dir\s*=.*', ('extension_dir = ' + $q + $d + $q)))" >nul 2>&1
 goto :eof
 
 :banner

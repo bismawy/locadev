@@ -3,6 +3,26 @@
 Locadev ships as a thin repo plus a per-platform binary bundle, so a release is the tag that
 carries both. Entries are grouped by what a user notices, not by commit.
 
+## [Unreleased]
+
+### Site deletion, editing, and validation safety
+
+- `delete_directory_recursive()` now requires a strict child path inside `sites/` and refuses to delete `sites/` itself.
+- `save_site` rejects names that sanitize to an empty site ID and rejects Caddyfile control characters (`\r`, `\n`, `{`, `}`, `#`) in domain or root inputs.
+- Editing an existing site preserves its stored `preset` (keeping `/public` for Laravel), `database`, and `enabled` state without running installers or creating starter files.
+- ClassicPress and WordPress deploys now check for extraction or download failures instead of reporting success on an empty folder.
+- Laravel `composer.phar` downloads write atomically to a `.part` file and discard truncated caches under 100 KB.
+- Blank starter sites now copy `dashboard/assets/favicon.svg` instead of pointing to a missing `assets/favicon.ico`.
+
+### Updater, bundle packaging, and installers
+
+- `locadev update` sweeps `*.old*` leftovers recursively under `bin/` (including `bin/ext/`).
+- `scripts/make-bundles.sh` excludes `*.old`, `*.old.*`, `*.bak`, `*.tmp`, and `*.pdb` files from `locadev-bin-win-x64.zip`.
+- `install.ps1` preserves an existing `bin/php.ini` across upgrades; `install.sh` preserves an existing `config/my.cnf`, sets `+x` on `start.sh` and `stop.sh`, and exits with an explicit note on unsupported Intel macOS.
+- Dashboard update polling detects terminal binary-sync and spawn errors without waiting 150 seconds, and `ensure_adminneo()` now passes its HTTP stream context to `copy()`.
+- PHP Configuration keeps dirty state on HTTP 422 errors, accepts unchanged custom `php.ini` values, and appends modified directives that were commented out or missing.
+- Both CLIs now match flexible spacing around `extension_dir=`, System Info passes `$sitesDir` to `load_sites_json()`, and Windows server restarts reuse a single `%TEMP%\locadev-restart.cmd`.
+
 ## v1.4.12 — 2026-10-22
 
 Last piece of the launcher fix in 1.4.11.

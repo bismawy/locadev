@@ -81,9 +81,9 @@ html:not(.dark) .brand-logo {
   color: var(--muted-foreground);
   cursor: pointer;
 }
-/* Flush alignment: icon-btn yang berbagi baris dengan kontrol header 2.125rem
-   (pill status, tombol Reload/New Site) wajib sama tinggi agar hover
-   background-nya sejajar presisi dengan blok lain. */
+/* Flush alignment: icon buttons sharing a row with 2.125rem header controls
+   (status pills, Reload/New Site buttons) match their height so hover
+   backgrounds align cleanly with adjacent controls. */
 .sidebar-head .icon-btn,
 .app-header .icon-btn {
   width: var(--header-control-h);

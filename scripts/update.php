@@ -352,12 +352,14 @@ function locadev_sync_binaries(string $root, string $tag, string $tmp, array &$s
     $url = 'https://github.com/dunglas/frankenphp/releases/latest/download/' . $asset;
     $new = $bin . '/frankenphp.new';
     if (!locadev_download($url, $new)) {
+        @unlink($new);
         $stats['note'] = 'FrankenPHP download failed: ' . $url;
         return $stats;
     }
     @chmod($new, 0755);
     // rename(2) succeeds even while the old binary is mapped, so no restart is needed here either.
     if (!@rename($new, $bin . '/frankenphp')) {
+        @unlink($new);
         $stats['note'] = 'Could not replace bin/frankenphp.';
         return $stats;
     }
@@ -415,6 +417,34 @@ function locadev_check_json(string $root): array {
     ];
 }
 
+/**
+ * Remove renamed leftovers (*.old, *.old.old, ...) anywhere under bin/ (including bin/ext/).
+ * Best effort: a still-mapped Windows DLL/EXE fails unlink and simply waits for the next run.
+ */
+function locadev_sweep_old_binaries(string $binDir): int {
+    if (!is_dir($binDir)) {
+        return 0;
+    }
+    $removed = 0;
+    foreach (scandir($binDir) ?: [] as $name) {
+        if ($name === '.' || $name === '..') {
+            continue;
+        }
+        $path = $binDir . '/' . $name;
+        if (is_link($path)) {
+            continue;
+        }
+        if (is_dir($path)) {
+            $removed += locadev_sweep_old_binaries($path);
+            continue;
+        }
+        if (preg_match('/\.old(\.old)*$/i', $name) && @unlink($path)) {
+            $removed++;
+        }
+    }
+    return $removed;
+}
+
 function locadev_update_main(array $argv): int {
     $root = dirname(__DIR__);
     $yes = in_array('--yes', $argv, true) || in_array('-y', $argv, true);
@@ -434,12 +464,10 @@ function locadev_update_main(array $argv): int {
     file_put_contents(locadev_lock_path($root), (string) getmypid());
     register_shutdown_function(static fn() => @unlink(locadev_lock_path($root)));
 
-    // Leftovers from a run whose binaries were mapped at the time. Best effort: a still mapped
-    // image cannot be deleted and simply survives. Swept before every early exit below, because
-    // "Nothing to do" is exactly the run that would otherwise leave them forever.
-    foreach (glob($root . '/bin/*.old') ?: [] as $old) {
-        @unlink($old);
-    }
+    // Leftovers from a run whose binaries were mapped at the time (bin/*.old, bin/ext/*.dll.old*).
+    // Swept recursively before every early exit below, because "Nothing to do" is exactly the run
+    // that would otherwise leave them forever.
+    locadev_sweep_old_binaries($root . '/bin');
 
     $installed = locadev_version($root);
     $latest = locadev_latest_tag();

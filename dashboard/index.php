@@ -38,7 +38,7 @@ $sidebarVersion = $m[1] ?? '';
         <span class="brand-title">Locadev</span>
       </a>
       <button type="button" class="icon-btn sidebar-collapse-btn" id="sidebar-collapse"
-              aria-expanded="true" title="Tutup sidebar" aria-label="Tutup sidebar">
+              aria-expanded="true" title="Collapse sidebar" aria-label="Collapse sidebar">
         <svg class="msr" width="20" height="20" fill="currentColor" aria-hidden="true"><use href="assets/icons.svg#dock_to_right"></use></svg>
       </button>
     </div>

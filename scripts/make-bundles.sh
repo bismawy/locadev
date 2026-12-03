@@ -31,6 +31,7 @@ echo "==> locadev-bin-win-x64.zip"
     --exclude './php8apache2_4.dll' --exclude './php8embed.lib' --exclude './php8phpdbg.dll' \
     --exclude './cloudflared.exe' --exclude './cloudflared' \
     --exclude './license.txt' --exclude './readme-redist-bins.txt' \
+    --exclude '*.old' --exclude '*.old.*' --exclude '*.bak' --exclude '*.tmp' --exclude '*.pdb' \
     .)
 
 # ===== 2. Thin repo bundle: scripts, dashboard, config, CLI (what installers download first) =====

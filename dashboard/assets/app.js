@@ -47,8 +47,8 @@ document.body.addEventListener('toastError', (e) => {
   if (msg) showToast(msg, true);
 });
 
-/* Toast progres: sebagian aksi makan beberapa detik (unduh cloudflared + spawn
-   tunnel), jadi user harus tahu prosesnya jalan — bukan diam lalu tiba-tiba selesai. */
+/* Progress toast: slow actions (downloading cloudflared, starting a tunnel)
+   take several seconds, so show feedback while the request is in flight. */
 function showProgressToast(msg) {
   const container = document.getElementById('toast-container');
   const toast = document.createElement('div');
@@ -184,6 +184,7 @@ document.getElementById('db-modal')?.addEventListener('close', () => {
 /* ---------- Site modal: create / edit + streaming deploy ---------- */
 
 let isEditing = false;
+let editingSite = null;
 
 async function fetchSitesJson() {
   try {
@@ -279,6 +280,7 @@ function backToForm() {
 
 async function openAddSiteModal() {
   isEditing = false;
+  editingSite = null;
   // Slug suggestions must not collide with existing sites
   window.__allSites = await fetchSitesJson();
   backToForm();
@@ -300,6 +302,7 @@ async function openEditSiteModal(id) {
   const site = sites.find((s) => s.id === id);
   if (!site) return;
   isEditing = true;
+  editingSite = site;
   backToForm();
   document.getElementById('site-modal-title').innerText = 'Edit Website';
   document.getElementById('btn-submit-site').innerText = 'Save Changes';
@@ -308,6 +311,10 @@ async function openEditSiteModal(id) {
   document.getElementById('site-domain').value = site.domain;
   document.getElementById('site-root').value = site.root;
   document.getElementById('site-php').checked = !!site.php;
+  document.getElementById('site-preset').value = site.preset || 'blank';
+  document.getElementById('site-create-folder').checked = false;
+  document.getElementById('site-create-db').checked = false;
+  document.getElementById('site-db-name').value = site.database || '';
   document.getElementById('group-preset').style.display = 'none';
   document.getElementById('group-create-folder').style.display = 'none';
   document.getElementById('group-create-db').style.display = 'none';
@@ -316,9 +323,9 @@ async function openEditSiteModal(id) {
 }
 
 function closeSiteModal() {
-  /* Jangan reset di sini — reset saat close membuat tombol terlihat berubah
-     ('Create Website' → 'Save Site') selama animasi tutup. Kedua path open
-     (openAddSiteModal/openEditSiteModal) sudah memanggil backToForm() sendiri. */
+  /* Do not reset here: resetting on close visibly flips the submit button text
+     ('Create Website' -> 'Save Site') during the close animation. Both openers
+     (openAddSiteModal and openEditSiteModal) already call backToForm(). */
   document.getElementById('site-modal').close();
 }
 
@@ -339,30 +346,23 @@ async function submitSiteForm(e) {
   document.getElementById('site-progress-view').style.display = 'block';
   document.getElementById('progress-footer').style.display = 'none';
   document.getElementById('progress-error-footer').style.display = 'none';
-  document.getElementById('site-modal-title').innerText = `Installing ${name}`;
-  document.getElementById('progress-stage-title').innerText = 'Starting installation...';
+  document.getElementById('site-modal-title').innerText = isEditing ? `Saving ${name}` : `Installing ${name}`;
+  document.getElementById('progress-stage-title').innerText = isEditing ? 'Saving changes...' : 'Starting installation...';
   document.getElementById('progress-stage-title').style.color = '';
   document.getElementById('progress-percent').innerText = '0%';
   document.getElementById('progress-fill').style.width = '0%';
   document.getElementById('step-log-box').innerHTML = '';
 
   const stepsMap = {};
+  const payload = isEditing
+    ? { id, name, domain, root, php, enabled: editingSite ? !!editingSite.enabled : true }
+    : { id, name, domain, root, php, preset, create_folder: createFolder, create_db: createDb, database: createDb ? dbName : '' };
 
   try {
     const res = await fetch('api.php?action=save_site&stream=1', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id,
-        name,
-        domain,
-        root,
-        php,
-        preset,
-        create_folder: createFolder,
-        create_db: createDb,
-        database: createDb ? dbName : ''
-      })
+      body: JSON.stringify(payload)
     });
 
     const reader = res.body.getReader();
@@ -502,12 +502,12 @@ function resetConfigSnapshot() {
   configSnapshot = snapshotConfig();
   updateConfigDirty();
 }
-window.resetConfigSnapshot = resetConfigSnapshot; // dipanggil hx-on::after:request
+window.resetConfigSnapshot = resetConfigSnapshot; // called by hx-on::after:request
 
 document.addEventListener('change', (e) => {
   if (e.target.closest('#config-form')) updateConfigDirty();
 });
-document.body.addEventListener('htmx:after:swap', () => { // htmx 4: nama event berkoma
+document.body.addEventListener('htmx:after:swap', () => { // htmx 4 uses colon-delimited event names
   configSnapshot = snapshotConfig();
   updateConfigDirty();
 });
